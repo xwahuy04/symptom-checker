@@ -83,13 +83,12 @@ export async function POST(request: NextRequest) {
     // Untuk sekarang, return dummy response untuk testing FR-03
     const dummyResponse: AnalyzeResponse = {
       conditions: [
-        { name: "Flu biasa", confidence: 70 },
-        { name: "Infeksi saluran pernapasan", confidence: 20 },
+        { name: "Serangan Jantung Akut", confidence: 85 },
+        { name: "Emboli Paru", confidence: 15 },
       ],
-      urgency: "RINGAN",
-      recommendation: "Istirahat yang cukup, minum air putih, dan konsumsi obat pereda gejala.",
-      disclaimer:
-        "Hasil ini hanyalah alat bantu awal, bukan diagnosis resmi dokter. Segera konsultasikan ke dokter jika gejala memburuk.",
+      urgency: "DARURAT", 
+      recommendation: "Segera pergi ke IGD rumah sakit terdekat. Jangan menyetir sendiri. Minta seseorang mengantar Anda atau hubungi ambulans 119.",
+      disclaimer: "Hasil ini hanyalah alat bantu awal...",
     }
 
     // 6. Return response
