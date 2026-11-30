@@ -2,9 +2,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { AnalyzeRequest, AnalyzeResponse, ApiError } from "@/types/api";
-import { aiClient } from "@/lib/ai/client";
+import { getAiClient } from "@/lib/ai/client";
 import { SYSTEM_PROMPT, buildUserMessage } from "@/lib/ai/promptBuilder";
 import { parseSafeAnalysisResponse } from "@/lib/ai/parser";
+
 
 export const runtime = "edge";
 
@@ -84,7 +85,7 @@ export async function POST(request: NextRequest) {
     // 5. Panggil AI (9Router)
     console.log("🤖 Calling 9Router with model:", process.env.AI_MODEL);
 
-    const completion = await aiClient.chat.completions.create({
+    const completion = await getAiClient().chat.completions.create({
       model: process.env.AI_MODEL!,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
