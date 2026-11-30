@@ -11,10 +11,21 @@ export default function GejalaPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<AnalyzeResponse | null>(null)
+  const [symptomText, setSymptomText] = useState("") // ← LIFT STATE UP
 
-  const handleSubmit = async (symptomText: string) => {
+  const handleSubmit = async (text: string) => {
     setError(null)
     setResult(null)
+
+    // Validasi
+    if (text.trim().length < 10) {
+      setError("Gejala harus minimal 10 karakter")
+      return
+    }
+    if (text.trim().length > 1000) {
+      setError("Gejala maksimal 1000 karakter")
+      return
+    }
 
     setIsLoading(true)
 
@@ -22,18 +33,21 @@ export default function GejalaPage() {
       const response = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symptom_text: symptomText }),
+        body: JSON.stringify({ symptom_text: text.trim() }),
       })
 
       const data = await response.json()
 
       if (!response.ok) {
-        // Handle error dari server (SRS FR-03: tampilkan pesan error)
         throw new Error(data.error || "Terjadi kesalahan")
       }
 
       // Success
       setResult(data as AnalyzeResponse)
+
+      // ✅ RESET FORM setelah berhasil
+      setSymptomText("")
+
     } catch (err) {
       setError(err instanceof Error ? err.message : "Terjadi kesalahan")
     } finally {
@@ -60,8 +74,14 @@ export default function GejalaPage() {
         </AlertDescription>
       </Alert>
 
-      {/* Form */}
-      <SymptomForm onSubmit={handleSubmit} isLoading={isLoading} error={error} />
+      {/* Form - pass symptomText dan setSymptomText */}
+      <SymptomForm
+        symptomText={symptomText}
+        onSymptomTextChange={setSymptomText}
+        onSubmit={handleSubmit}
+        isLoading={isLoading}
+        error={error}
+      />
 
       {/* Hasil */}
       {result && (

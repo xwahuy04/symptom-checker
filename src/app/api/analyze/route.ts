@@ -1,106 +1,150 @@
 // src/app/api/analyze/route.ts
-import { NextRequest, NextResponse } from "next/server"
-import { createClient } from "@/lib/supabase/server"
-import { AnalyzeRequest, AnalyzeResponse, ApiError } from "@/types/api"
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+import { AnalyzeRequest, AnalyzeResponse, ApiError } from "@/types/api";
+import { aiClient } from "@/lib/ai/client";
+import { SYSTEM_PROMPT, buildUserMessage } from "@/lib/ai/promptBuilder";
+import { parseSafeAnalysisResponse } from "@/lib/ai/parser";
 
-export const runtime = "edge"
+export const runtime = "edge";
+
+const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
+
+function checkRateLimit(userId: string): boolean {
+  const now = Date.now();
+  const limit = rateLimitMap.get(userId);
+
+  if (!limit || now > limit.resetTime) {
+    rateLimitMap.set(userId, { count: 1, resetTime: now + 60000 });
+    return true;
+  }
+
+  if (limit.count >= 10) {
+    return false;
+  }
+
+  limit.count++;
+  return true;
+}
 
 export async function POST(request: NextRequest) {
   try {
     // 1. Verifikasi autentikasi
-    const supabase = await createClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
 
     if (!user) {
       return NextResponse.json<ApiError>(
-        {
-          error: "Anda harus login terlebih dahulu",
-          code: "AUTH_REQUIRED",
-        },
+        { error: "Anda harus login terlebih dahulu", code: "AUTH_REQUIRED" },
         { status: 401 }
-      )
+      );
     }
 
-    // 2. Parse request body
-    const body: AnalyzeRequest = await request.json()
-    const { symptom_text } = body
+    // 2. Rate Limiting
+    if (!checkRateLimit(user.id)) {
+      return NextResponse.json<ApiError>(
+        { error: "Terlalu banyak permintaan. Silakan tunggu 1 menit.", code: "RATE_LIMIT_EXCEEDED" },
+        { status: 429 }
+      );
+    }
 
-    // 3. Validasi input (SRS §2.5.2: min 10, max 1000 karakter)
+    // 3. Parse & Validasi Input
+    const body: AnalyzeRequest = await request.json();
+    const { symptom_text } = body;
+
     if (!symptom_text || typeof symptom_text !== "string") {
       return NextResponse.json<ApiError>(
-        {
-          error: "Gejala tidak boleh kosong",
-          code: "INVALID_INPUT",
-        },
+        { error: "Gejala tidak boleh kosong", code: "INVALID_INPUT" },
         { status: 400 }
-      )
+      );
     }
 
-    const trimmedText = symptom_text.trim()
-
-    if (trimmedText.length < 10) {
+    const trimmedText = symptom_text.trim();
+    if (trimmedText.length < 10 || trimmedText.length > 1000) {
       return NextResponse.json<ApiError>(
-        {
-          error: "Gejala harus minimal 10 karakter. Silakan deskripsikan gejala Anda lebih detail.",
-          code: "INVALID_INPUT",
-          details: { minLength: 10, currentLength: trimmedText.length },
-        },
+        { error: "Gejala harus antara 10-1000 karakter", code: "INVALID_INPUT" },
         { status: 400 }
-      )
+      );
     }
 
-    if (trimmedText.length > 1000) {
-      return NextResponse.json<ApiError>(
-        {
-          error: "Gejala maksimal 1000 karakter. Silakan persingkat deskripsi Anda.",
-          code: "INVALID_INPUT",
-          details: { maxLength: 1000, currentLength: trimmedText.length },
-        },
-        { status: 400 }
-      )
-    }
-
-    // 4. Ambil profil user (usia, jenis_kelamin)
-    const { data: profile, error: profileError } = await supabase
+    // 4. Ambil Profil User
+    const { data: profile } = await supabase
       .from("profiles")
       .select("usia, jenis_kelamin")
       .eq("user_id", user.id)
-      .single()
+      .single();
 
-    if (profileError || !profile) {
+    if (!profile) {
+      return NextResponse.json<ApiError>(
+        { error: "Profil tidak ditemukan", code: "PROFILE_NOT_FOUND" },
+        { status: 400 }
+      );
+    }
+
+    // 5. Panggil AI (9Router)
+    console.log("🤖 Calling 9Router with model:", process.env.AI_MODEL);
+
+    const completion = await aiClient.chat.completions.create({
+      model: process.env.AI_MODEL!,
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: buildUserMessage({
+          symptomText: trimmedText,
+          usia: profile.usia,
+          jenisKelamin: profile.jenis_kelamin,
+        })},
+      ],
+      // HAPUS response_format (Gemini tidak support)
+      temperature: 0.3,
+      max_tokens: 2048, // NAIKKAN dari 512 ke 1024
+      stop: ["```"], // Stop sebelum markdown closing
+    });
+
+    const rawContent = completion.choices[0].message.content || "";
+
+    // DEBUG: Log raw response
+    console.log("📥 Raw AI Response:", rawContent);
+    console.log("📊 Response metadata:", {
+      model: completion.model,
+      usage: completion.usage,
+      finish_reason: completion.choices[0].finish_reason,
+    });
+
+    const analysisResult = parseSafeAnalysisResponse(rawContent);
+
+    // 6. Handle Parse Error
+    if (!analysisResult) {
+      console.error("❌ Failed to parse AI response");
+      console.error("Raw content was:", rawContent);
+
       return NextResponse.json<ApiError>(
         {
-          error: "Profil tidak ditemukan. Silakan lengkapi profil Anda terlebih dahulu.",
-          code: "PROFILE_NOT_FOUND",
+          error: "Maaf, AI tidak dapat memproses gejala Anda saat ini. Coba deskripsikan lebih spesifik.",
+          code: "AI_PARSE_ERROR",
+          details: { rawResponse: rawContent.substring(0, 200) } // First 200 chars for debug
         },
-        { status: 400 }
-      )
+        { status: 422 }
+      );
     }
 
-    // 5. Panggil AI service (akan diimplementasikan di FR-04)
-    // Untuk sekarang, return dummy response untuk testing FR-03
-    const dummyResponse: AnalyzeResponse = {
-      conditions: [
-        { name: "Serangan Jantung Akut", confidence: 85 },
-        { name: "Emboli Paru", confidence: 15 },
-      ],
-      urgency: "DARURAT", 
-      recommendation: "Segera pergi ke IGD rumah sakit terdekat. Jangan menyetir sendiri. Minta seseorang mengantar Anda atau hubungi ambulans 119.",
-      disclaimer: "Hasil ini hanyalah alat bantu awal...",
-    }
+    // 7. Simpan ke Database
+    await supabase.from("analysis_results").insert({
+      user_id: user.id,
+      symptom_text: trimmedText,
+      conditions: analysisResult.conditions,
+      urgency: analysisResult.urgency,
+      recommendation: analysisResult.recommendation,
+      disclaimer_shown: true,
+    });
 
-    // 6. Return response
-    return NextResponse.json(dummyResponse, { status: 200 })
+    // 8. Return Response
+    return NextResponse.json(analysisResult, { status: 200 });
+
   } catch (error) {
-    console.error("Analyze API error:", error)
+    console.error("💥 Analyze API error:", error);
     return NextResponse.json<ApiError>(
-      {
-        error: "Terjadi kesalahan pada server. Silakan coba lagi.",
-        code: "INTERNAL_ERROR",
-      },
+      { error: "Terjadi kesalahan pada server. Silakan coba lagi.", code: "INTERNAL_ERROR" },
       { status: 500 }
-    )
+    );
   }
 }

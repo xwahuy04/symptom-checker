@@ -1,6 +1,5 @@
 "use client"
 
-import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
@@ -12,35 +11,23 @@ const MIN_LENGTH = 10
 const MAX_LENGTH = 1000
 
 interface SymptomFormProps {
+  symptomText: string
+  onSymptomTextChange: (text: string) => void
   onSubmit: (symptomText: string) => Promise<void>
   isLoading: boolean
   error?: string | null
 }
 
-export default function SymptomForm({ onSubmit, isLoading, error }: SymptomFormProps) {
-  const [symptomText, setSymptomText] = useState("")
-
+export default function SymptomForm({
+  symptomText,
+  onSymptomTextChange,
+  onSubmit,
+  isLoading,
+  error
+}: SymptomFormProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-
-    // Client-side validation (SRS FR-03)
-    const trimmed = symptomText.trim()
-
-    if (trimmed.length === 0) {
-      // Tidak perlu error karena textarea required
-      return
-    }
-
-    if (trimmed.length < MIN_LENGTH) {
-      // Error akan dihandle oleh server, tapi bisa juga dihandle di sini
-      return
-    }
-
-    if (trimmed.length > MAX_LENGTH) {
-      return
-    }
-
-    await onSubmit(trimmed)
+    await onSubmit(symptomText)
   }
 
   const characterCount = symptomText.length
@@ -61,7 +48,7 @@ export default function SymptomForm({ onSubmit, isLoading, error }: SymptomFormP
           name="symptoms"
           placeholder="Contoh: Saya mengalami demam tinggi sejak 3 hari yang lalu, disertai sakit kepala dan batuk kering..."
           value={symptomText}
-          onChange={(e) => setSymptomText(e.target.value)}
+          onChange={(e) => onSymptomTextChange(e.target.value)}
           className={`min-h-[150px] resize-none ${
             isOverLimit ? "border-red-500 focus-visible:ring-red-500" : ""
           }`}
