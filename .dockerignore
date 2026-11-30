@@ -1,0 +1,24 @@
+# dependency & hasil build lokal (dibuat ulang di dalam container)
+node_modules
+.next
+out
+
+# git & editor
+.git
+.gitignore
+.vscode
+.idea
+
+# secret: jangan pernah masuk image
+.env
+.env.*
+
+# file dokumentasi & lain yang tidak dibutuhkan saat runtime
+README.md
+AGENTS.md
+CLAUDE.md
+Dockerfile
+.dockerignore
+npm-debug.log*
+*.tsbuildinfo
+next-env.d.ts
